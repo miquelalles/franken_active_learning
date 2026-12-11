@@ -1,0 +1,72 @@
+#!/bin/bash
+#SBATCH --job-name=franken_training         # Name of the job
+#SBATCH --ntasks=4                        # Number of tasks (processes)
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=4                 # CPUs per task
+#SBATCH --mem=16G                          # Memory per node or per task
+#SBATCH --time=23:59:00                   # Max runtime hh:mm:ss
+#SBATCH --partition=gpuv   # debug               # Partition name
+#SBATCH --gres=gpu:4                      # GPUs requested
+##SBATCH --mem-per-cpu=4G                 # Set memory per CPU core
+
+############################
+# Paths
+############################
+
+# path to the franken repo
+REPO_DIR="/work/mallescoll/franken"  ### Change to your actual franken repo
+export REPO_DIR
+
+# path to the directory where results will be saved
+RUN_DIR=$PWD
+
+############################
+# Environment setup
+############################
+
+source activate franken_sim
+
+export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}
+
+############################
+# Git info - useful only if you are using a specific git branch
+############################
+
+cd ${REPO_DIR}
+
+echo "Python franken import path:"
+python - <<'PY'
+import inspect
+import os
+from pathlib import Path
+import franken
+franken_source = Path(inspect.getsourcefile(franken)).resolve()
+repo_dir = Path(os.environ["REPO_DIR"]).resolve()
+print(franken_source)
+print("from worktree:", str(franken_source).startswith(str(repo_dir)))
+PY
+
+############################
+# Launch training
+############################
+
+head_node=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
+
+srun torchrun \
+    --nnodes=$SLURM_NNODES \
+    --nproc_per_node=$SLURM_GPUS_ON_NODE \
+    --rdzv_id=$SLURM_JOB_ID \
+    --rdzv_backend=c10d \
+    --rdzv_endpoint=${head_node}:29500 \
+    -m franken.autotune \
+    --train-path "${RUN_DIR}"/deal_selected_14.xyz \
+    --val-path "${RUN_DIR}/Ti2CO2_90_val.xyz" \
+    --backbone mace --mace.path-or-id "mace_mh/1" \
+    --rf gaussian --gaussian.num-rf 4096 \
+    --gaussian.length-scale "[30.0]" \
+    --l2-penalty "(-11, -6, 6, log)" \
+    --force-weight "(-2, 4, 10, log)" \
+    --metrics energy_MAE forces_MAE \
+    --jac-chunk-size 2 \
+    --run-dir "${RUN_DIR}"
+

@@ -1,0 +1,16 @@
+#!/bin/bash
+#SBATCH --job-name=Deal         # Name of the job
+#SBATCH --ntasks=1                        # Number of tasks (processes)
+#SBATCH --cpus-per-task=32                 # CPUs per task
+#SBATCH --mem=16G                          # Memory per node or per task
+#SBATCH --time=23:59:00                   # Max runtime hh:mm:ss
+#SBATCH --partition=cpu   # debug               # Partition name
+
+source ~/.bashrc
+source activate deal
+
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
+export MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK      # or OPENBLAS_NUM_THREADS, whichever backend you have
+export OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
+
+deal --file deal_input.xyz -c input.yaml

@@ -1,0 +1,22 @@
+#!/bin/bash
+#SBATCH --job-name=MD         # Name of the job
+#SBATCH --ntasks=1                        # Number of tasks (processes)
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=4                 # CPUs per task
+#SBATCH --mem=16G                          # Memory per node or per task
+#SBATCH --time=23:59:00                   # Max runtime hh:mm:ss
+#SBATCH --partition=gpuv   # debug               # Partition name
+#SBATCH --gres=gpu:1                      # GPUs requested
+##SBATCH --mem-per-cpu=4G                 # Set memory per CPU core
+##SBATCH --nodelist=cnode01               # Optional: target a specific node within the partition
+
+############################
+# Environment setup
+############################
+
+source ~/.bashrc
+source activate franken_sim
+
+export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}
+
+python -u run_MD_torch.py
