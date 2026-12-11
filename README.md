@@ -118,6 +118,22 @@ For the actual active learning cycle, the recommendation is to use **nested (rec
 
 ![Active learning cycle](active_learning_cycle.svg)
 
+### Advantage of the nested folders
+
+Working with recursive folders lets you **reuse the same scripts in every iteration without modifying them**. Relative paths can be used to select the model trained in the previous step, for example:
+
+```bash
+../run_*/best_ckpt.pt
+```
+
+When a franken training is run, it creates an output folder called `run_<number>` (e.g. `run_340923`), where the number is assigned automatically when the calculation is launched. The wildcard `run_*` accesses this folder without knowing its number, so the path above always points to the **best checkpoint of the previous franken training**, and the scripts work unchanged at each level of the cycle.
+
+This also means that you can **submit a single script that runs the franken training and, as soon as it finishes, automatically runs the MD** with the newly trained model, without having to edit any path in between.
+
+### Important: handling the structures after the DEAL selection
+
+After each DEAL selection, **only the newly selected structures** must be extracted, recalculated with DFT, and then **appended to the structures used for the previous franken training**. The resulting dataset is the one used to train the next franken model.
+
 ---
 
 ## Author
@@ -126,5 +142,4 @@ For the actual active learning cycle, the recommendation is to use **nested (rec
 
 ## License
 
-<!-- Choose a license (e.g. MIT, Apache-2.0, GPL-3.0) and add a LICENSE file to the repository. -->
-This project is licensed under the **<LICENSE NAME>** license. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the **MIT** license. See the [LICENSE](LICENSE) file for details.
