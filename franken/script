@@ -14,7 +14,7 @@
 ############################
 
 # path to the franken repo
-REPO_DIR="/work/mallescoll/franken"  ### Change to your actual franken repo
+REPO_DIR="<path>/franken"  ### Change to your actual franken repo
 export REPO_DIR
 
 # path to the directory where results will be saved

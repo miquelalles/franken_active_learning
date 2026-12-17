@@ -75,8 +75,6 @@ franken_active_learning/
   export PLUMED_KERNEL="<path>/plumed2/src/lib/libplumedKernel.so"
   ```
 
-  Alternatively, source the `sourceme.sh` file of your PLUMED installation, as done in `Torch-sim_Biased/script`.
-
 ### Versions of the most important packages
 
 | Package | Version |
@@ -174,37 +172,79 @@ The simulation parameters in the provided script are **quite standard**, but all
 - **Output:** `md_nvt_300K.xyz` (positions, momenta, forces and energy of each saved frame) and `md.log` (total, potential and kinetic energy per atom, and temperature).
 
 ### Biased MD
-
+ 
 This folder contains the Python and Bash scripts to run an MD with **torch-sim** coupled to **PLUMED**.
-
-The Python script **automatically creates all the folders and inputs** needed by PLUMED. Some parameters (e.g. franken model, timestep, barrier) can be defined in the Bash script, without modifying the Python script.
-
+ 
+By default, the Python script **automatically creates all the folders and inputs** needed by PLUMED. Alternatively, you can provide **your own PLUMED inputs** (one per calculation, see [Custom PLUMED inputs](#custom-plumed-inputs)). Some parameters (e.g. franken model, timestep, barrier) can be defined in the Bash script, without modifying the Python script.
+ 
 - **Folder:** `Torch-sim_Biased`. The `script` runs `md_plumed_torchsim.py` with command-line options, for example:
-
-  ```bash
+ 
+  ```
   python md_plumed_torchsim.py --mass_H 2.0 --cvs d_OH --franken best_ckpt.pt
   ```
-
+ 
 - **Main options:**
-
-  | Option | Description | Default |
-  |---|---|---|
-  | `--franken` | franken model (checkpoint) | none |
-  | `--systems` | initial structure(s) | `geometry_H2O.in` |
-  | `--nrep` | independent replicas per system | 1 |
-  | `--cvs` | collective variables used by the bias | `d_OH,c_H_Otop` |
-  | `--bias` | PLUMED bias | `OPES_METAD_EXPLORE` |
-  | `--barrier` | OPES barrier | 1.5 |
-  | `--temperature` | temperature (K) | 300 |
-  | `--timestep_fs` | timestep (fs) | 0.5 |
-  | `--total_ps` | total simulation time (ps) | 1000 |
-  | `--interval` | steps between outputs | 20 |
-  | `--mass_H` | mass assigned to H (amu) | real mass |
-  | `--mace_path` | MACE backbone model | path on Franklin (adapt it) |
-  | `--seed` | random seed | 0 |
-
-- **Output:** one folder per system and replica (inside `<temperature>K_explore`, or `<temperature>K_metad` when `OPES_METAD` is used), containing the generated `plumed.dat`, `ref.pdb`, `COLVAR`, `STATES` and `plumed.log`.
-- **Atom order:** the PLUMED input is built for a water molecule on an MXene flake. The structure file must list the atoms in this order: Ti/C, top-face O, bottom-face O and, last, the water molecule (O, H, H).
+ 
+  | Option            | Description                                                                          | Default                     |
+  | ----------------- | ------------------------------------------------------------------------------------ | --------------------------- |
+  | `--franken`       | franken model (checkpoint)                                                           | none                        |
+  | `--systems`       | initial structure(s)                                                                 | `geometry_H2O.in`           |
+  | `--nrep`          | independent replicas per system                                                      | 1                           |
+  | `--plumed_files`  | custom PLUMED inputs, one per calculation (see below)                                | none (inputs are generated) |
+  | `--cvs`           | collective variables used by the bias (generated input only)                         | `d_OH,c_H_Otop`             |
+  | `--bias`          | PLUMED bias (generated input only)                                                   | `OPES_METAD`                |
+  | `--barrier`       | OPES barrier (generated input only)                                                  | 2.0                         |
+  | `--temperature`   | temperature (K)                                                                      | 300                         |
+  | `--timestep_fs`   | timestep (fs)                                                                        | 0.5                         |
+  | `--total_ps`      | total simulation time (ps)                                                           | 10000                       |
+  | `--interval`      | steps between outputs                                                                | 20                          |
+  | `--mass_H`        | mass assigned to H (amu)                                                             | real mass                   |
+  | `--outdir`        | root output folder                                                                   | `<temperature>K`            |
+  | `--overwrite`     | allow using run folders that already exist                                           | off                         |
+  | `--mace_path`     | MACE backbone model                                                                  | path on Franklin (adapt it) |
+  | `--seed`          | random seed                                                                          | 0                           |
+ 
+- **Batch calculations:** every structure in `--systems` is run `--nrep` times, and all the calculations are propagated together in a single batch, each one with its own PLUMED instance. Note that the batch shares one GPU: if a single system already saturates it (e.g. a few hundred atoms with a large backbone), the total number of steps per hour does not increase with the batch size.
+ 
+- **Output:** a root folder `<temperature>K` (or the one given with `--outdir`) containing **one folder per calculation**, named `<structure name>_r<k>` (e.g. `geometry_H2O_r0`; `k` is counted per structure name). Each folder contains:
+  - `plumed.dat`: the PLUMED input actually used (generated, or copied from your file).
+  - `ref.pdb`: reference for `FIT_TO_TEMPLATE` (always written for generated inputs; for custom inputs, only if they mention `ref.pdb`).
+  - `COLVAR`, `STATES` and `plumed.log`: PLUMED outputs (the names of `COLVAR` and `STATES` are those set in `plumed.dat`).
+  - `ENERGY`: time, potential, bias, kinetic and total energy, temperature and wall time.
+  - `traj.xyz`: trajectory with energy and forces (without the bias).
+ 
+  If a run folder already exists, the script stops, so previous results are not overwritten by mistake. Use `--overwrite`, a different `--outdir`, or remove the folder.
+ 
+- **Atom order (generated input only):** the generated PLUMED input is built for a water molecule on an MXene flake. The structure file must list the atoms in this order: Ti/C, top-face O, bottom-face O and, last, the water molecule (O, H, H). Custom inputs have no such requirement: the atom indices are the ones you write.
+ 
+#### Custom PLUMED inputs
+ 
+With `--plumed_files` you can use a different PLUMED input for each calculation, for example different collective variables, walls or bias parameters.
+ 
+```
+python md_plumed_torchsim.py --franken best_ckpt.pt \
+    --systems geometry_A.in geometry_B.in --nrep 2 \
+    --plumed_files plumed_A0.dat plumed_A1.dat plumed_B0.dat plumed_B1.dat
+```
+ 
+- The **number of files must be equal to the number of calculations** in the batch (`number of --systems` × `--nrep`), otherwise the script stops. The files are assigned **by position**, in the same order as the calculations (structure by structure, replica by replica): in the example above, `geometry_A_r0`, `geometry_A_r1`, `geometry_B_r0`, `geometry_B_r1`. The file names themselves are free.
+- Each file is copied to `<run folder>/plumed.dat`. Your original files are not modified.
+- Wherever you write **`__RDIR__`** in the input, the script replaces it with the absolute path of the folder of that calculation. Use it for every file that PLUMED reads or writes, so the calculations do not overwrite each other:
+ 
+  ```
+  UNITS LENGTH=A ENERGY=eV
+ 
+  fit:  FIT_TO_TEMPLATE STRIDE=1 REFERENCE=__RDIR__/ref.pdb TYPE=OPTIMAL
+  ...
+  opes: OPES_METAD ARG=d_OH PACE=100 BARRIER=2.0 TEMP=300 STATE_WFILE=__RDIR__/STATES STATE_WSTRIDE=100
+ 
+  PRINT STRIDE=20 ARG=* FILE=__RDIR__/COLVAR
+  FLUSH STRIDE=20
+  ```
+ 
+- Keep the line `UNITS LENGTH=A ENERGY=eV`: the MD runs in eV and Å.
+- The `--cvs`, `--bias` and `--barrier` options are ignored. `TEMP` in the PLUMED input is **not** taken from `--temperature`: set it in your file (the script prints a warning if they differ).
+- If `--plumed_files` is not given, the script generates the input as described above.
 
 ---
 

@@ -17,7 +17,7 @@
 source ~/.bashrc
 source activate franken_sim
 
-. /home/mallescoll/plumed2/sourceme.sh
+export PLUMED_KERNEL="<path>/plumed2/src/lib/libplumedKernel.so"
 
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK}
 

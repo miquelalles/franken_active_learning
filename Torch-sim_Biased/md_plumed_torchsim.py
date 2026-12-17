@@ -7,8 +7,24 @@ and adds the energy and forces of the PLUMED bias to it (one PLUMED instance per
 The dynamics (nvt_vrescale = Bussi) is the same function you were already using.
 
 Units (torch_sim MetalUnits): eV, Å, ps, amu.
+
+PLUMED inputs
+-------------
+By default one plumed.dat is written per system/replica (see write_plumed_input).
+With --plumed_files you can pass your own inputs instead: the number of files must be
+equal to the number of calculations in the batch (len(--systems) * --nrep), in the same
+order as the calculations (system-major, replica-minor). Each file is copied to
+<run_dir>/plumed.dat after replacing the placeholder __RDIR__ by the absolute path of
+the run directory, so that every calculation writes its own files, e.g.:
+
+    opes: OPES_METAD ... STATE_WFILE=__RDIR__/STATES
+    PRINT ARG=* STRIDE=20 FILE=__RDIR__/COLVAR
+    fit: FIT_TO_TEMPLATE REFERENCE=__RDIR__/ref.pdb TYPE=OPTIMAL   # ref.pdb is written for you
+
+Custom inputs should keep the line "UNITS LENGTH=A ENERGY=eV" (MD units are eV and Å).
 """
 import argparse
+import re
 import time
 from pathlib import Path
 
@@ -76,7 +92,7 @@ d_zw:     DISTANCE ATOMS=com_Otop,com_w COMPONENTS NOPBC
 d_OH:     DISTANCE ATOMS=Ow,H1 NOPBC
 d_OH2:     DISTANCE ATOMS=Ow,H2 NOPBC
 c_H_Otop: COORDINATION GROUPA=H1 GROUPB=O_top R_0=1.2 NOPBC
-d_TiO: COORDINATION GROUPA=Ow GROUPB=Ti R_0=2 NLIST NL_CUTOFF=5 NL_STRIDE=20 NOPBC
+c_TiO: COORDINATION GROUPA=Ow GROUPB=Ti R_0=2 NLIST NL_CUTOFF=5 NL_STRIDE=20 NOPBC
 
 w_d_OH: UPPER_WALLS ARG=d_OH AT=4.0 KAPPA=10 EXP=2 EPS=0.1
 w_d_OH2: UPPER_WALLS ARG=d_OH2 AT=1.3 KAPPA=10 EXP=2 EPS=0.1
@@ -86,9 +102,45 @@ w_rho:  UPPER_WALLS ARG=rho AT=10 KAPPA=10 EXP=2 EPS=0.1
 
 opes: {bias} ARG={cvs} PACE=100 BARRIER={barrier} TEMP={temperature} STATE_WFILE={rdir / "STATES"} STATE_WSTRIDE=100
 
+COMMITTOR ARG=d_OH,c_TiO STRIDE={interval_info} BASIN_LL1=3.5,0.7 BASIN_UL1=5,1
+COMMITTOR ARG=d_OH STRIDE={interval_info} BASIN_LL1=5 BASIN_UL1=100
+
 PRINT STRIDE={interval_info} ARG=* FILE={rdir / "COLVAR"}
 FLUSH STRIDE={interval_info}
 """
+    path = rdir / "plumed.dat"
+    path.write_text(text)
+    return path
+
+
+def prepare_custom_plumed(src, atoms, rdir, temperature, batch_size):
+    """Copy a user-provided PLUMED input to <rdir>/plumed.dat.
+
+    - __RDIR__ is replaced by the absolute path of the run directory (so that
+      FILE=, STATE_WFILE=, REFERENCE=... of different calculations do not collide).
+    - If the input mentions ref.pdb, the reference for FIT_TO_TEMPLATE is written in rdir
+      (flake atoms only: all but the last 3, as in the generated input).
+    """
+    rdir = Path(rdir).resolve()
+    rdir.mkdir(parents=True, exist_ok=True)
+    text = Path(src).read_text()
+
+    if not re.search(r"^\s*UNITS\b", text, flags=re.M):
+        print(f"WARNING [{src}]: no UNITS line. MD units are eV and Å, "
+              f"use 'UNITS LENGTH=A ENERGY=eV'.")
+    if "__RDIR__" not in text and batch_size > 1:
+        print(f"WARNING [{src}]: no __RDIR__ placeholder. If it uses relative paths "
+              f"(COLVAR, STATES, ...), several calculations will write to the same files.")
+    for m in re.finditer(r"\bTEMP\s*=\s*([0-9.eE+-]+)", text):
+        try:
+            if abs(float(m.group(1)) - temperature) > 1e-6:
+                print(f"WARNING [{src}]: TEMP={m.group(1)} differs from --temperature={temperature}")
+        except ValueError:
+            pass
+
+    text = text.replace("__RDIR__", str(rdir))
+    if "ref.pdb" in text:
+        write_reference_pdb(atoms, rdir / "ref.pdb")
     path = rdir / "plumed.dat"
     path.write_text(text)
     return path
@@ -249,19 +301,29 @@ def write_reference_pdb(atoms, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--temperature", type=float, default=300)
-    parser.add_argument("--bias", type=str, default="OPES_METAD_EXPLORE")
-    parser.add_argument("--barrier", type=float, default=1.5)
+    parser.add_argument("--bias", type=str, default="OPES_METAD",
+                        help="bias action of the generated PLUMED input (ignored with --plumed_files)")
+    parser.add_argument("--barrier", type=float, default=2.0,
+                        help="BARRIER of the generated PLUMED input (ignored with --plumed_files)")
     parser.add_argument("--systems", type=str, nargs="+",
                         default=["geometry_H2O.in"])
     parser.add_argument("--nrep", type=int, default=1, help="independent replicas per system")
-    parser.add_argument("--cvs", type=str, default="d_OH,c_H_Otop")
-    parser.add_argument("--outdir", type=str, default=None)
+    parser.add_argument("--cvs", type=str, default="d_OH,c_H_Otop",
+                        help="ARG of the generated PLUMED input (ignored with --plumed_files)")
+    parser.add_argument("--plumed_files", type=str, nargs="+", default=None,
+                        help="custom PLUMED inputs, one per calculation of the batch "
+                             "(len(--systems) * --nrep, same order). Default: the script "
+                             "writes the input. __RDIR__ is replaced by the run directory.")
+    parser.add_argument("--outdir", type=str, default=None,
+                        help="root output directory (default: <T>K)")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="allow using run directories that already exist")
     parser.add_argument("--franken", type=str, default=None)
     parser.add_argument("--mace_path", type=str,
                         default="/home/mallescoll/.franken/gnn_checkpoints/mace/mace-mh-1.model")
     parser.add_argument("--head", type=str, default="oc20_usemppbe")
     parser.add_argument("--timestep_fs", type=float, default=0.5)
-    parser.add_argument("--total_ps", type=float, default=1000)
+    parser.add_argument("--total_ps", type=float, default=10000)
     parser.add_argument("--interval", type=int, default=20, help="steps between outputs")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--mass_H", type=float, default=None,
@@ -271,24 +333,52 @@ def main():
     torch.manual_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    root = Path.cwd() / (args.outdir or
-                         f"{int(args.temperature)}K_{'metad' if args.bias == 'OPES_METAD' else 'explore'}")
+    root = Path.cwd() / (args.outdir or f"{int(args.temperature)}K")
 
     # --- Systems and output directories (one per system/replica)
-    atoms_list, names = [], []
+    # Folder name: <structure stem>_r<k>, with k counted per stem (so it is the replica
+    # index when each structure appears once in --systems, and still unique if not).
+    atoms_list, names, seen = [], [], {}
     for f in args.systems:
-        for r in range(args.nrep):
+        for _ in range(args.nrep):
             a = read(f)
             a.set_constraint([FixCom()])
             atoms_list.append(a)
-            names.append(f"{Path(f).stem}_r{r}")
+            stem = Path(f).stem
+            k = seen.get(stem, 0)
+            seen[stem] = k + 1
+            names.append(f"{stem}_r{k}")
     batch_size = len(atoms_list)
     rdirs = [root / n for n in names]
 
-    plumed_files = [
-        write_plumed_input(a, d, args.bias, args.cvs, args.barrier, args.temperature, args.interval)
-        for a, d in zip(atoms_list, rdirs)
-    ]
+    # --- Checks before writing anything
+    if args.plumed_files is not None:
+        if len(args.plumed_files) != batch_size:
+            parser.error(
+                f"--plumed_files: {len(args.plumed_files)} files given, but the batch has "
+                f"{batch_size} calculations ({len(args.systems)} systems x nrep={args.nrep})"
+            )
+        missing = [p for p in args.plumed_files if not Path(p).is_file()]
+        if missing:
+            parser.error(f"--plumed_files: file(s) not found: {missing}")
+    existing = [str(d) for d in rdirs if d.exists()]
+    if existing and not args.overwrite:
+        parser.error(
+            f"run directories already exist: {existing}. Use --overwrite, another --outdir, "
+            f"or remove them."
+        )
+
+    # --- PLUMED inputs: generated (default) or copied from the user
+    if args.plumed_files is None:
+        plumed_files = [
+            write_plumed_input(a, d, args.bias, args.cvs, args.barrier, args.temperature, args.interval)
+            for a, d in zip(atoms_list, rdirs)
+        ]
+    else:
+        plumed_files = [
+            prepare_custom_plumed(src, a, d, args.temperature, batch_size)
+            for src, a, d in zip(args.plumed_files, atoms_list, rdirs)
+        ]
 
     # --- Initial state
     timestep = args.timestep_fs / 1000.0  # ps
@@ -364,7 +454,7 @@ def main():
                     positions=pos_all[offs[s]:offs[s + 1]],
                 )
                 frame.calc = SinglePointCalculator(
-                frame, energy=float(ep), forces=frc_all[offs[s]:offs[s + 1]]
+                    frame, energy=float(ep), forces=frc_all[offs[s]:offs[s + 1]]
                 )
                 ase_write(xyz_files[s], frame, format="extxyz", append=True)
 
